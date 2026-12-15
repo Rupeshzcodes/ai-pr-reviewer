@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import os
+import time
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 LGTM_MESSAGE = "✅ LGTM — No critical issues found."
+TRANSIENT_STATUS_CODES = frozenset({429, 503})
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_BASE_DELAY_SECONDS = 2.0
 
 SYSTEM_PROMPT = """You are a Staff Software & Security Engineer performing an automated Pull Request code review.
 Analyze the provided `git diff` strictly for high-signal, actionable issues in these three categories ONLY:
@@ -31,13 +35,16 @@ Rules:
 
 
 class AICodeReviewer:
-    """Reviews git diffs using Gemini 3.5 Flash-Lite."""
+    """Reviews git diffs using Gemini 2.5 Flash-Lite."""
 
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-3.5-flash-lite",
+        model: str = "gemini-2.5-flash-lite",
+        fallback_model: str | None = "gemini-2.5-flash",
         temperature: float = 0.2,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        base_delay: float = DEFAULT_BASE_DELAY_SECONDS,
     ) -> None:
         load_dotenv()
         resolved_key = api_key or os.getenv("GEMINI_API_KEY")
@@ -47,16 +54,16 @@ class AICodeReviewer:
             )
 
         self.model = model
+        self.fallback_model = fallback_model
         self.temperature = temperature
+        self.max_retries = max_retries
+        self.base_delay = base_delay
         self.client = genai.Client(api_key=resolved_key)
 
-    def review_diff(self, diff_text: str) -> str:
-        """Analyze a unified git diff and return a Markdown code review."""
-        if not diff_text or not diff_text.strip():
-            return LGTM_MESSAGE
-
+    def _call_model(self, model_name: str, diff_text: str) -> str:
+        """Invoke Gemini for a given model name and normalize the response."""
         response = self.client.models.generate_content(
-            model=self.model,
+            model=model_name,
             contents=f"Please review the following git diff:\n\n{diff_text}",
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
@@ -65,6 +72,29 @@ class AICodeReviewer:
         )
         text = (response.text or "").strip()
         return text if text else LGTM_MESSAGE
+
+    def review_diff(self, diff_text: str) -> str:
+        """Analyze a unified git diff and return a Markdown code review."""
+        if not diff_text or not diff_text.strip():
+            return LGTM_MESSAGE
+
+        last_error: errors.APIError | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                return self._call_model(self.model, diff_text)
+            except errors.APIError as err:
+                if err.code not in TRANSIENT_STATUS_CODES:
+                    raise
+                last_error = err
+                if attempt < self.max_retries:
+                    delay = self.base_delay * (2**attempt)
+                    time.sleep(delay)
+
+        if self.fallback_model and self.fallback_model != self.model:
+            return self._call_model(self.fallback_model, diff_text)
+
+        assert last_error is not None
+        raise last_error
 
 
 if __name__ == "__main__":
