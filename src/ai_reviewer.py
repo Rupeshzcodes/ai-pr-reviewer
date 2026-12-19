@@ -35,13 +35,13 @@ Rules:
 
 
 class AICodeReviewer:
-    """Reviews git diffs using Gemini 2.5 Flash-Lite."""
+    """Reviews git diffs using Gemini 3.5 Flash-Lite."""
 
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-2.5-flash-lite",
-        fallback_model: str | None = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
+        fallback_model: str | None = "gemini-3.5-flash",
         temperature: float = 0.2,
         max_retries: int = DEFAULT_MAX_RETRIES,
         base_delay: float = DEFAULT_BASE_DELAY_SECONDS,

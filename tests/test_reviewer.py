@@ -155,7 +155,7 @@ class TestAICodeReviewer(unittest.TestCase):
         self.assertIn("Hardcoded secret", result)
         mock_generate.assert_called_once()
         call_kwargs = mock_generate.call_args.kwargs
-        self.assertEqual(call_kwargs["model"], "gemini-2.5-flash-lite")
+        self.assertEqual(call_kwargs["model"], "gemini-3.5-flash-lite")
         self.assertEqual(call_kwargs["config"].temperature, 0.2)
 
     @patch("src.ai_reviewer.time.sleep")
@@ -198,7 +198,7 @@ class TestAICodeReviewer(unittest.TestCase):
 
         self.assertEqual(result, "Fallback review result")
         self.assertEqual(mock_generate.call_count, 5)
-        self.assertEqual(mock_generate.call_args.kwargs["model"], "gemini-2.5-flash")
+        self.assertEqual(mock_generate.call_args.kwargs["model"], "gemini-3.5-flash")
         mock_sleep.assert_has_calls([call(2.0), call(4.0), call(8.0)])
 
 
