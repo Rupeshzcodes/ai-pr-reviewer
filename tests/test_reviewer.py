@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
+
+from google.genai import errors
 
 from src.ai_reviewer import LGTM_MESSAGE, AICodeReviewer
 from src.github_client import GitHubPRClient, should_ignore_file
@@ -155,6 +157,49 @@ class TestAICodeReviewer(unittest.TestCase):
         call_kwargs = mock_generate.call_args.kwargs
         self.assertEqual(call_kwargs["model"], "gemini-3.5-flash-lite")
         self.assertEqual(call_kwargs["config"].temperature, 0.2)
+
+    @patch("src.ai_reviewer.time.sleep")
+    @patch("src.ai_reviewer.genai.Client")
+    def test_retries_on_503_with_exponential_backoff(
+        self, mock_client_cls: MagicMock, mock_sleep: MagicMock
+    ) -> None:
+        err_503 = errors.APIError(503, {"error": {"message": "Service unavailable"}})
+        mock_generate = mock_client_cls.return_value.models.generate_content
+        mock_generate.side_effect = [
+            err_503,
+            err_503,
+            SimpleNamespace(text=LGTM_MESSAGE),
+        ]
+
+        reviewer = AICodeReviewer(api_key="fake-gemini-key")
+        result = reviewer.review_diff("### File: app.py (modified)\n```diff\n+x = 1\n```")
+
+        self.assertEqual(result, LGTM_MESSAGE)
+        self.assertEqual(mock_generate.call_count, 3)
+        mock_sleep.assert_has_calls([call(2.0), call(4.0)])
+
+    @patch("src.ai_reviewer.time.sleep")
+    @patch("src.ai_reviewer.genai.Client")
+    def test_falls_back_to_secondary_model_when_primary_exhausted(
+        self, mock_client_cls: MagicMock, mock_sleep: MagicMock
+    ) -> None:
+        err_503 = errors.APIError(503, {"error": {"message": "Service unavailable"}})
+        mock_generate = mock_client_cls.return_value.models.generate_content
+        mock_generate.side_effect = [
+            err_503,
+            err_503,
+            err_503,
+            err_503,
+            SimpleNamespace(text="Fallback review result"),
+        ]
+
+        reviewer = AICodeReviewer(api_key="fake-gemini-key")
+        result = reviewer.review_diff("### File: app.py (modified)\n```diff\n+x = 1\n```")
+
+        self.assertEqual(result, "Fallback review result")
+        self.assertEqual(mock_generate.call_count, 5)
+        self.assertEqual(mock_generate.call_args.kwargs["model"], "gemini-3.5-flash")
+        mock_sleep.assert_has_calls([call(2.0), call(4.0), call(8.0)])
 
 
 if __name__ == "__main__":
